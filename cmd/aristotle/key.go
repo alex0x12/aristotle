@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"sync"
@@ -17,15 +16,15 @@ import (
 	"github.com/alex0x12/aristotle/internal/keys"
 )
 
-const keyUsage = `использование: aristotle key [-delete]
+var keyUsage = fmt.Sprintf(`использование: aristotle key [-delete]
 
   aristotle key           сохранить ключ API: одна строка со стандартного ввода
   aristotle key -delete   удалить сохранённый ключ
 
-Ключ лежит только в ~/.config/aristotle/keys.json (права 0600); переменные
+Ключ лежит только в %s (%s); переменные
 окружения для ключа не читаются. Ключ не принимается аргументом командной
 строки: он остался бы в истории оболочки.
-`
+`, keysHint, keyProtection)
 
 // maxKeyLine — сколько байт стандартного ввода читается ради ключа: настоящий
 // ключ на порядок короче, а бесконечный поток не должен копиться в памяти.
@@ -125,51 +124,24 @@ func readKey(stdin io.Reader, stderr io.Writer) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// muteEcho выключает эхо терминала f командой stty (зависимость от внешней
-// программы вместо зависимости в go.mod). interactive = true, если f —
-// терминал; restore возвращает прежние настройки и безопасен к повторному
-// вызову. На SIGINT и SIGTERM эхо возвращается до выхода: без этого после
-// Ctrl-C терминал остался бы немым.
-//
-// Нет stty — не отказ: ввод продолжается с предупреждением, что он виден.
-func muteEcho(f *os.File, stderr io.Writer) (func(), bool) {
-	nop := func() {}
-	fi, err := f.Stat()
-	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return nop, false
-	}
-	stty := func(arg ...string) ([]byte, error) {
-		cmd := exec.Command("stty", arg...)
-		cmd.Stdin = f
-		return cmd.Output()
-	}
-	saved, err := stty("-g") // удаётся только на настоящем терминале (не /dev/null)
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			fmt.Fprintln(stderr, "предупреждение: программы stty нет — вводимый ключ будет виден на экране")
-			return nop, true
-		}
-		return nop, false
-	}
-	if _, err := stty("-echo"); err != nil {
-		fmt.Fprintln(stderr, "предупреждение: эхо терминала выключить не удалось — вводимый ключ будет виден на экране")
-		return nop, true
-	}
+// restoreEchoOnSignal держит эхо терминала выключенным только на время ввода:
+// на SIGINT и SIGTERM undo выполняется до выхода — без этого после Ctrl-C
+// терминал остался бы немым. Возвращённая функция отменяет защиту и сама
+// делает undo; безопасна к повторному вызову.
+func restoreEchoOnSignal(undo func(), stderr io.Writer) func() {
 	var once sync.Once
-	undo := func() {
-		once.Do(func() { stty(strings.TrimSpace(string(saved))) })
-	}
+	restore := func() { once.Do(undo) }
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-sig:
-			undo()
+			restore()
 			fmt.Fprintln(stderr)
 			os.Exit(1)
 		case <-done:
 		}
 	}()
-	return func() { signal.Stop(sig); close(done); undo() }, true
+	return func() { signal.Stop(sig); close(done); restore() }
 }

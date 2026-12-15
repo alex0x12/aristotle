@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alex0x12/aristotle/internal/testutil"
 )
 
 func writeCfg(t *testing.T, body string) string {
@@ -242,7 +244,7 @@ func TestSaveWritesFullDocumentWithMode0600(t *testing.T) {
 		}
 	}
 	st, err := os.Stat(path)
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || !testutil.Private(st, false) {
 		t.Fatalf("права %v, %v", st.Mode().Perm(), err)
 	}
 	// Бюджет 0 («без урезания») тоже пишется явно, а не пропадает как пустой.

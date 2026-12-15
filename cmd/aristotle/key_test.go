@@ -10,6 +10,7 @@ import (
 
 	"github.com/alex0x12/aristotle/internal/app"
 	"github.com/alex0x12/aristotle/internal/keys"
+	"github.com/alex0x12/aristotle/internal/testutil"
 )
 
 const fakeKey = "sk-FAKE-кли-ZZ99-a1b2"
@@ -55,7 +56,7 @@ func TestKeySavesAndPrintsOnlyTheTail(t *testing.T) {
 		}
 	}
 	st, err := os.Stat(paths.Keys)
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || !testutil.Private(st, false) {
 		t.Fatalf("права %v, %v", st.Mode().Perm(), err)
 	}
 }
@@ -242,6 +243,7 @@ func TestKeyNoPromptWhenStdinIsNotATerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { f.Close() }) // на Windows занятый файл не удалить — TempDir не убрался бы
 	f.WriteString(fakeKey + "\n")
 	f.Seek(0, 0)
 	var out, errb bytes.Buffer

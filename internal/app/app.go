@@ -4,8 +4,6 @@
 package app
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,24 +13,12 @@ import (
 	"github.com/alex0x12/aristotle/internal/provider"
 )
 
-// Paths — где лежат файлы пользователя.
+// Paths — где лежат файлы пользователя. Раскладка зависит от системы — её
+// знает DefaultPaths (paths_unix.go, paths_windows.go).
 type Paths struct {
-	Config  string // ~/.config/aristotle/config.json
-	Keys    string // ~/.config/aristotle/keys.json
-	History string // ~/.local/share/aristotle — журналы бесед
-}
-
-// DefaultPaths — пути в домашнем каталоге.
-func DefaultPaths() (Paths, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return Paths{}, fmt.Errorf("домашний каталог: %w", err)
-	}
-	return Paths{
-		Config:  filepath.Join(home, ".config", "aristotle", "config.json"),
-		Keys:    filepath.Join(home, ".config", "aristotle", "keys.json"),
-		History: filepath.Join(home, ".local", "share", "aristotle"),
-	}, nil
+	Config  string // config.json: адрес API, модель, бюджет контекста
+	Keys    string // keys.json: ключ API
+	History string // каталог журналов бесед (*.jsonl) и корзины trash/
 }
 
 // HistoryLayout — время начала беседы в имени журнала. Веб-интерфейс берёт

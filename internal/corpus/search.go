@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -41,7 +40,10 @@ func RunQmd(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func runCommand(ctx context.Context, name string, waitDelay time.Duration, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd, err := commandContext(ctx, name, args...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.WaitDelay = waitDelay
 	return cmd.Output()
 }
