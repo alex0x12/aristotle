@@ -53,6 +53,11 @@ qmd на язык. Права на переводы — в разделе «Пр
 cd build && venv/bin/python pdf_corpus.py --all
 ```
 
+На Windows — из корня репозитория: один раз `.\build.cmd venv`, дальше
+`build\venv\Scripts\python.exe build\pdf_corpus.py --all`; индекс —
+`.\build.cmd index-ru`. Те же `pdftotext`, `pdftoppm` и `tesseract` должны
+быть в PATH.
+
 Отдельные работы — по слагам:
 
 ```bash

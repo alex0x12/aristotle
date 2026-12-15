@@ -64,7 +64,7 @@ def run(t: Target, cache: Path, force: bool) -> int:
     t.sources_md.parent.mkdir(parents=True, exist_ok=True)
     t.sources_md.write_text(
         sources.splice(existing, sources.render(enriched, counts), t.title),
-        encoding="utf-8")
+        encoding="utf-8", newline="\n")
     print(f"{t.sources_md}: таблица обновлена")
     return 0
 

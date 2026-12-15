@@ -126,7 +126,7 @@ def main(argv=None) -> int:
             original = path.read_text(encoding="utf-8")
             fixed = apply_fixes(original, candidates)
             if fixed != original:
-                path.write_text(fixed, encoding="utf-8")
+                path.write_text(fixed, encoding="utf-8", newline="\n")
 
     print(f"файлов: {len(files)}, кандидатов: {len(candidates)}")
     for wrong, right, count in candidates[:50]:

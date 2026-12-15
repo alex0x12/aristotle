@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/alex0x12/aristotle/internal/app"
@@ -235,7 +234,7 @@ func checkFailText(err error, timeout time.Duration) string {
 		return fmt.Sprintf("провайдер не ответил за %d с", int(timeout.Round(time.Second)/time.Second))
 	case errors.Is(err, context.Canceled):
 		return "проверка прервана"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case connRefused(err):
 		return "соединение отвергнуто: проверьте адрес API"
 	case errors.As(err, &dns):
 		return "имя адреса API не нашлось"

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -342,9 +343,10 @@ var groupRe = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)*$`)
 // checkSearchInput отсеивает то, что не должно доходить до qmd. Запрос уходит
 // в него позиционным аргументом, и qmd читает начало с «-» как свой флаг:
 // «--help» печатает справку, а «-c чужая» подменяет коллекцию. Оболочки на
-// пути нет, так что дело только в разборе флагов. Основная защита —
-// corpus.Searcher: он ставит запрос последним, после «--». Отказ здесь —
-// вторая линия, чтобы такой запрос не доходил до qmd вовсе.
+// пути нет ни на Unix, ни на Windows (там qmd запускается мимо cmd.exe — см.
+// corpus.commandContext), так что дело только в разборе флагов. Основная
+// защита — corpus.Searcher: он ставит запрос последним, после «--». Отказ
+// здесь — вторая линия, чтобы такой запрос не доходил до qmd вовсе.
 func checkSearchInput(q, group string) string {
 	if strings.HasPrefix(q, "-") {
 		return "запрос не должен начинаться с «-»"
@@ -359,6 +361,19 @@ func checkSearchInput(q, group string) string {
 		return "неверная группа"
 	}
 	return ""
+}
+
+// indexHint — команда, которой строится индекс на этой системе: цели make
+// или их аналог в build.cmd на Windows.
+func indexHint(lang string) string {
+	tool := "make"
+	if runtime.GOOS == "windows" {
+		tool = `.\\build.cmd`
+	}
+	if lang == langRu {
+		return tool + " index-ru"
+	}
+	return tool + " index"
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -395,11 +410,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		// Подробности (путь корня, вывод qmd) — в журнал сервера, а не читателю.
 		log.Printf("поиск по корпусу (%s): %v", corpusDir(lang), err)
-		target := "make index"
-		if lang == langRu {
-			target = "make index-ru"
-		}
-		msg := "поиск не удался: ошибка qmd или не построен индекс (" + target + "); подробности в журнале сервера"
+		msg := "поиск не удался: ошибка qmd или не построен индекс (" + indexHint(lang) + "); подробности в журнале сервера"
 		if errors.Is(err, exec.ErrNotFound) {
 			msg = "поиск недоступен: программа qmd не найдена в PATH"
 		}

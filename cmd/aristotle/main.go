@@ -21,18 +21,18 @@ import (
 	"github.com/alex0x12/aristotle/internal/render"
 )
 
-const usage = `использование:
+var usage = fmt.Sprintf(`использование:
   aristotle [флаги]       беседа в терминале
   aristotle web [флаги]   веб-интерфейс (aristotle web -h)
   aristotle key           сохранить ключ API (aristotle key -h)
 
 Модель одна: адрес API, название модели, усилие размышления и бюджет
-контекста — в ~/.config/aristotle/config.json или в «Настройках»
-веб-интерфейса, ключ — в ~/.config/aristotle/keys.json (команда aristotle key).
+контекста — в %s или в «Настройках»
+веб-интерфейса, ключ — в %s (команда aristotle key).
 Переменные окружения для ключа не читаются.
 
 флаги беседы:
-`
+`, configHint, keysHint)
 
 // defaultRoot — значение -root по умолчанию. make install вписывает сюда
 // абсолютный путь к репозиторию (-ldflags -X), и установленный бинарник
@@ -40,6 +40,7 @@ const usage = `использование:
 var defaultRoot = "."
 
 func main() {
+	prepareConsole() // на Windows разрешает цвет в консоли; до первого сообщения
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "web":

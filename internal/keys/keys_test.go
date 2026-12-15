@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alex0x12/aristotle/internal/testutil"
 )
 
 const fakeKey = "sk-FAKE-секрет-ZZ9f-a1b2"
@@ -72,11 +74,11 @@ func TestFileFormatAndModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(s.Path)
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || !testutil.Private(st, false) {
 		t.Fatalf("права файла %v, %v", st.Mode().Perm(), err)
 	}
 	dst, err := os.Stat(filepath.Dir(s.Path))
-	if err != nil || dst.Mode().Perm() != 0o700 {
+	if err != nil || !testutil.Private(dst, true) {
 		t.Fatalf("права каталога %v, %v", dst.Mode().Perm(), err)
 	}
 	data, _ := os.ReadFile(s.Path)
@@ -88,7 +90,7 @@ func TestFileFormatAndModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, _ = os.Stat(s.Path)
-	if st.Mode().Perm() != 0o600 {
+	if !testutil.Private(st, false) {
 		t.Fatalf("права после замены %v", st.Mode().Perm())
 	}
 	entries, _ := os.ReadDir(filepath.Dir(s.Path))

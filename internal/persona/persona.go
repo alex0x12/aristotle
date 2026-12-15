@@ -2,6 +2,7 @@
 package persona
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,7 +40,9 @@ func Load(dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, strings.TrimSpace(string(data)))
+		// Переводы строк — в LF: правленный на Windows файл пришёл бы с CRLF,
+		// и каждый перевод стоил бы лишний байт потолка размера промпта.
+		parts = append(parts, strings.TrimSpace(string(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))))
 	}
 	return strings.Join(parts, "\n\n"), nil
 }

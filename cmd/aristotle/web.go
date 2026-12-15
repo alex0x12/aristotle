@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -108,15 +107,13 @@ func runWeb(args []string) int {
 	return 0
 }
 
-func openBrowser(url string) {
-	name := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		name = "open"
-	}
-	cmd := exec.Command(name, url)
+// startOpener запускает программу, открывающую адрес, и не ждёт её; как её
+// зовут, знает openBrowser платформы.
+func startOpener(name string, arg ...string) {
+	cmd := exec.Command(name, arg...)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "браузер не открылся:", err)
 		return
 	}
-	go cmd.Wait() // не оставлять зомби
+	go cmd.Wait() // дождаться в фоне, чтобы не оставить зомби
 }
