@@ -1,4 +1,4 @@
-"""Чистка OCR в русском корпусе: четыре независимых прохода.
+"""Чистка OCR в русском корпусе: пять независимых проходов.
 
 1. ``nfc`` — Unicode NFC. Русских разложенных «ё»/«й» в корпусе нет; меняются
    греческие буквы (оксия U+1F77 → тонос U+03AF: выдержка, набранная с тоносом,
@@ -9,18 +9,27 @@
 3. ``hyphens`` — слова, разорванные дефисом (или мягким переносом U+00AD) на
    конце строки. Жёсткие переносы строк сами по себе безвредны (перевод строки —
    разделитель), но ``го-\nворит`` сверка выдержек видит как два слова.
-4. ``words`` — одиночные замены похожих букв по частотам самого корпуса.
+4. ``words`` — одиночные замены похожих букв по частотам самого корпуса: редкое
+   написание (до двух раз) заменяется на отличающееся одной «похожей» буквой,
+   если то встречается не реже пяти раз и втрое чаще.
+5. ``words2`` — то же для слов с двумя такими подменами (``сказаппое`` →
+   ``сказанное``), пороги те же. Слово пропускается, если ему подходит замена
+   одной буквой (это дело ``words``), если цель сама не самая частая в своей
+   окрестности до двух подмен (``имеппо`` рядом с ``именно``) или если подходящих
+   целей несколько. Регистр сохраняется, как у ``words``.
 
 Словаря русского языка в системе нет, поэтому опора — на сам корпус. Для
 переносов: если склеенная форма ``LR`` встречается в корпусе явно чаще, чем
 ``L-R`` (и наоборот), побеждает частая; если обе не встречаются — дефис
-остаётся у русских частиц и приставок (-то, -либо, -нибудь, -ка, -таки, кое-,
+остаётся у русских частиц и приставок (-то, -либо, -нибудь, -таки, кое-,
 по-…ски/…ому/…ему) и у составных слов, где в левой части уже есть дефис, иначе
 отбрасывается. Всё остальное, где выбор неоднозначен, не трогается и попадает
 в отчёт.
 
 По умолчанию ничего не пишется; правки применяются только с ``--fix``. Повторный
-``--fix`` ничего не меняет. Frontmatter у проходов 2–3 не затрагивается.
+``--fix`` ничего не меняет: проходы ``words`` и ``words2`` повторяются, пока находят
+кандидатов (замена меняет частоты, от них зависят пороги). Frontmatter у проходов
+``brackets`` и ``hyphens`` не затрагивается.
 
 Запуск:
     venv/bin/python cleanup_ru.py --report ../corpus-ru
@@ -28,6 +37,7 @@
     venv/bin/python cleanup_ru.py --report ../corpus-ru --fix --passes nfc,brackets,hyphens
 """
 import argparse
+import itertools
 import re
 import unicodedata
 from collections import Counter
@@ -104,6 +114,68 @@ def _suspicious(word: str, counts: Counter) -> bool:
     return False
 
 
+def _variants2(word: str):
+    """Все замены ровно в двух разных позициях (каждая — из той же таблицы)."""
+    slots = [(i, CONFUSABLE[ch]) for i, ch in enumerate(word) if ch in CONFUSABLE]
+    for (i, first), (j, second) in itertools.combinations(slots, 2):
+        for a in first:
+            for b in second:
+                yield word[:i] + a + word[i + 1:j] + b + word[j + 1:]
+
+
+def _dominant(word: str, counts: Counter) -> bool:
+    """Слово — самое частое в своей окрестности (до двух подмен), а не искажение.
+
+    «имеппо» (11 раз) отстоит на две подмены от «именно» (сотни раз), поэтому
+    целью замены быть не может, хотя по порогам частоты подходит.
+    """
+    own = counts[word]
+    return all(counts.get(variant, 0) <= own
+               for variant in itertools.chain(_variants(word), _variants2(word))
+               if variant != word)
+
+
+class Suggest2(NamedTuple):
+    candidates: list     # [(искажённое, правильное, сколько_раз)]
+    garbled: list        # цели по порогам есть, но все сами искажены: [(слово, [цели], n)]
+    ambiguous: list      # подходящих целей две и больше: [(слово, [цели], n)]
+
+
+def suggest2(text: str) -> Suggest2:
+    """Слова, которые становятся частым словом после ровно двух подмен.
+
+    Пороги те же, что у ``suggest`` (MIN_LEN, MAX_BAD, MIN_GOOD, RATIO). Слово
+    пропускается, если ему подходит однобуквенная замена (это дело ``suggest``),
+    если цель сама не самая частая в окрестности (``_dominant``) или если после
+    этого подходящих целей больше одной.
+    """
+    counts = Counter(w.lower() for w in WORD_RE.findall(text))
+
+    def good(variant: str, bad_count: int) -> bool:
+        count = counts.get(variant, 0)
+        return count >= MIN_GOOD and count >= RATIO * bad_count
+
+    candidates, garbled, ambiguous = [], [], []
+    for wrong, bad_count in counts.items():
+        if bad_count > MAX_BAD or len(wrong) < MIN_LEN:
+            continue
+        if any(good(v, bad_count) for v in _variants(wrong) if v != wrong):
+            continue
+        targets = {v for v in _variants2(wrong) if v != wrong and good(v, bad_count)}
+        if not targets:
+            continue
+        dominant = sorted(t for t in targets if _dominant(t, counts))
+        if len(dominant) == 1:
+            candidates.append((wrong, dominant[0], bad_count))
+        elif dominant:
+            ambiguous.append((wrong, dominant, bad_count))
+        else:
+            garbled.append((wrong, sorted(targets), bad_count))
+    key = lambda item: (-item[2], item[0])
+    return Suggest2(sorted(candidates, key=key), sorted(garbled, key=key),
+                    sorted(ambiguous, key=key))
+
+
 def _replace_word(match: re.Match, right: str) -> str:
     word = match.group(0)
     if word.isupper():
@@ -123,7 +195,7 @@ def apply_fixes(text: str, candidates) -> str:
     return text
 
 
-PASSES = ("nfc", "brackets", "hyphens", "words")
+PASSES = ("nfc", "brackets", "hyphens", "words", "words2")
 
 CYR = "А-Яа-яЁё"
 LAT = "A-Za-z"
@@ -321,7 +393,13 @@ class Report(NamedTuple):
     bracket_files: list
     joins: list               # [(путь, Join)]
     skipped: list             # [(путь, Skip)]
-    candidates: list          # [(искажённое, правильное, сколько_раз)]
+    candidates: list          # words: [(искажённое, правильное, сколько_раз)]
+    candidates2: list         # words2: то же, две подмены
+    garbled: list             # words2: цель сама искажена
+    ambiguous: list           # words2: подходящих целей две и больше
+
+
+MAX_WORD_ROUNDS = 5     # замена поднимает частоты и может открыть следующую
 
 
 def clean(texts: dict, passes=PASSES, apply_words: bool = True) -> tuple[dict, Report]:
@@ -360,14 +438,31 @@ def clean(texts: dict, passes=PASSES, apply_words: bool = True) -> tuple[dict, R
             if result.joins:
                 texts[path] = head + result.text
 
-    candidates = []
-    if "words" in passes:
-        candidates = suggest("\n".join(texts.values()))
-        if apply_words:
-            texts = {path: apply_fixes(text, candidates) for path, text in texts.items()}
+    candidates, candidates2, garbled, ambiguous = [], [], [], []
+    # Замены меняют частоты слов, а от них зависят пороги, поэтому проходы
+    # повторяются до неподвижной точки: тогда повторный запуск ничего не найдёт.
+    # Без применения (отчёт) достаточно одного круга.
+    for _ in range(MAX_WORD_ROUNDS if apply_words else 1):
+        changed = False
+        if "words" in passes:
+            found = suggest("\n".join(texts.values()))
+            candidates.extend(found)
+            if found and apply_words:
+                texts = {path: apply_fixes(text, found) for path, text in texts.items()}
+                changed = True
+        if "words2" in passes:
+            found2 = suggest2("\n".join(texts.values()))
+            candidates2.extend(found2.candidates)
+            garbled, ambiguous = found2.garbled, found2.ambiguous   # состояние на последнем круге
+            if found2.candidates and apply_words:
+                texts = {path: apply_fixes(text, found2.candidates)
+                         for path, text in texts.items()}
+                changed = True
+        if not changed:
+            break
 
     return texts, Report(nfc_files, bracket_pairs, bracket_files, joins,
-                         skipped, candidates)
+                         skipped, candidates, candidates2, garbled, ambiguous)
 
 
 def _passes_arg(value: str) -> tuple:
@@ -400,6 +495,11 @@ def print_report(report: Report, files: int, passes) -> None:
     if "words" in passes:
         print(f"слова: кандидатов {len(report.candidates)}")
         for wrong, right, count in report.candidates[:50]:
+            print(f"{count:4d}  {wrong} -> {right}")
+    if "words2" in passes:
+        print(f"слова (две подмены): кандидатов {len(report.candidates2)}; не тронуто: "
+              f"цель сама искажена {len(report.garbled)}, неоднозначно {len(report.ambiguous)}")
+        for wrong, right, count in report.candidates2[:50]:
             print(f"{count:4d}  {wrong} -> {right}")
 
 

@@ -420,3 +420,121 @@ def test_word_rule_keeps_its_own_ratio():
 
 def test_hyphen_rule_has_its_own_ratio():
     assert cleanup_ru.HYPHEN_RATIO == 2
+
+
+# --- words2: две подмены из той же таблицы CONFUSABLE --------------------------
+
+def words2(text):
+    return cleanup_ru.suggest2(text)
+
+
+def test_words2_is_a_selectable_pass():
+    assert "words2" in cleanup_ru.PASSES
+
+
+def test_words2_finds_a_word_with_two_substitutions():
+    text = " ".join(["сказанное"] * 5 + ["сказаппое"])
+    assert ("сказаппое", "сказанное", 1) in words2(text).candidates
+
+
+def test_words2_fixes_the_example_from_the_review():
+    text = " ".join(["последней"] * 6 + ["иоследпей"])
+    assert ("иоследпей", "последней", 1) in words2(text).candidates
+
+
+def test_words2_leaves_a_single_substitution_to_the_words_pass():
+    text = " ".join(["познанию"] * 5 + ["познапию"])
+    assert words2(text).candidates == []
+    assert ("познапию", "познанию", 1) in cleanup_ru.suggest(text)
+
+
+def test_words2_keeps_the_frequency_thresholds():
+    target_too_rare = " ".join(["сказанное"] * 4 + ["сказаппое"])        # MIN_GOOD = 5
+    form_not_rare = " ".join(["сказанное"] * 20 + ["сказаппое"] * 3)     # MAX_BAD = 2
+    ratio_too_low = " ".join(["сказанное"] * 5 + ["сказаппое"] * 2)      # RATIO = 3
+    for text in (target_too_rare, form_not_rare, ratio_too_low):
+        assert words2(text).candidates == [], text
+
+
+def test_words2_skips_short_words():
+    text = " ".join(["пин"] * 10 + ["нип"])
+    assert words2(text).candidates == []
+
+
+def test_words2_fixes_toward_the_dominant_form():
+    text = " ".join(["именно"] * 400 + ["имеппо"] * 2)
+    assert ("имеппо", "именно", 2) in words2(text).candidates
+
+
+def test_words2_target_must_not_be_a_garbled_form():
+    # «имеиио» → «имеппо», но «имеппо» (11 раз) само искажение частой «именно»
+    text = " ".join(["именно"] * 400 + ["имеппо"] * 11 + ["имеиио"])
+    result = words2(text)
+    assert [w for w, _, _ in result.candidates if w == "имеиио"] == []
+    assert "имеиио" in [w for w, _, _ in result.garbled]
+
+
+def test_words2_prefers_the_dominant_target_over_its_garbled_sibling():
+    # «ппка» отстоит на две подмены и от «ннка» (20), и от «ππка» (6);
+    # вторая сама отстоит от первой на две подмены и в её окрестности не главная
+    text = " ".join(["ннка"] * 20 + ["ππка"] * 6 + ["ппка"])
+    result = words2(text)
+    assert ("ппка", "ннка", 1) in result.candidates
+    assert result.garbled == [] and result.ambiguous == []
+
+
+def test_words2_skips_a_word_with_two_qualifying_targets():
+    text = " ".join(["ннка"] * 6 + ["инка"] * 6 + ["ппка"])
+    result = words2(text)
+    assert result.candidates == []
+    assert [w for w, _, _ in result.ambiguous] == ["ппка"]
+
+
+def test_words2_fix_preserves_case_like_words(tmp_path):
+    path = chapter(tmp_path, "a.md",
+                   "\n".join(["сказанное"] * 6 + ["Сказаппое", "СКАЗАППОЕ"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "words2"]) == 0
+    assert path.read_text(encoding="utf-8").split("\n")[-3:-1] == ["Сказанное", "СКАЗАННОЕ"]
+
+
+def test_words2_runs_alone_and_leaves_one_substitution_words_alone(tmp_path):
+    path = chapter(tmp_path, "a.md", "\n".join(
+        ["сказанное"] * 6 + ["сказаппое"] + ["познанию"] * 5 + ["познапию"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "words2"]) == 0
+    text = path.read_text(encoding="utf-8")
+    assert "сказаппое" not in text and "познапию" in text
+
+
+def test_words_alone_leaves_two_substitution_words_alone(tmp_path):
+    path = chapter(tmp_path, "a.md", "\n".join(
+        ["сказанное"] * 6 + ["сказаппое"] + ["познанию"] * 5 + ["познапию"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "words"]) == 0
+    text = path.read_text(encoding="utf-8")
+    assert "сказаппое" in text and "познапию" not in text
+
+
+def test_default_run_applies_both_word_passes(tmp_path):
+    path = chapter(tmp_path, "a.md", "\n".join(
+        ["сказанное"] * 6 + ["сказаппое"] + ["познанию"] * 5 + ["познапию"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
+    text = path.read_text(encoding="utf-8")
+    assert "сказаппое" not in text and "познапию" not in text
+
+
+def test_one_run_reaches_the_fixpoint_when_a_fix_raises_a_count(tmp_path):
+    # «познапие» (2) ждёт, пока «познание» станет частой вдвое-втрое: 5 < 3*2;
+    # двухподменная «позпапие» добавит единицу, и тогда замена станет допустимой
+    path = chapter(tmp_path, "a.md", "\n".join(
+        ["познание"] * 5 + ["познапие"] * 2 + ["позпапие"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
+    first = path.read_bytes()
+    assert first.decode("utf-8").split() == ["познание"] * 8
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
+    assert path.read_bytes() == first
+
+
+def test_report_mentions_the_two_substitution_pass(tmp_path, capsys):
+    chapter(tmp_path, "a.md", "\n".join(["сказанное"] * 6 + ["сказаппое"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "две подмены" in out and "сказаппое" in out
