@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import pytest
+
 import cleanup_ru
 
 
@@ -663,3 +667,148 @@ def test_report_mentions_the_frequent_pass(tmp_path, capsys):
     assert cleanup_ru.main(["--report", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "частые искажения" in out and "одип" in out
+
+
+# --- fixups: точечные правки по таблице FIXUPS -----------------------------------
+
+REAL_FIXUPS = getattr(cleanup_ru, "FIXUPS", ())
+CORPUS_RU = Path(__file__).resolve().parents[2] / "corpus-ru"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_fixups(monkeypatch):
+    # таблица относится к настоящему корпусу; в тестах с временными каталогами её нет
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", (), raising=False)
+
+
+FIXUP = (("a.md", "если их Припять за роды", "если их принять за роды"),)
+BODY = "Так.\nС другой стороны, если их Припять за роды,\nто так.\n"
+FIXED = BODY.replace("Припять", "принять")
+
+
+def test_fixups_is_a_selectable_pass():
+    assert "fixups" in cleanup_ru.PASSES
+
+
+def test_fixup_replaces_a_unique_fragment(tmp_path, monkeypatch):
+    path = chapter(tmp_path, "a.md", BODY)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 0
+    assert path.read_text(encoding="utf-8") == FIXED
+
+
+def test_fixup_is_idempotent_and_counted_as_already_applied(tmp_path, monkeypatch, capsys):
+    path = chapter(tmp_path, "a.md", BODY)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 0
+    first = path.read_bytes()
+    capsys.readouterr()
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 0
+    assert path.read_bytes() == first
+    out = capsys.readouterr().out
+    assert "применимо 0" in out and "уже применено 1" in out and "ошибок 0" in out
+
+
+def test_fixup_with_missing_context_is_an_error_and_is_not_applied(tmp_path, monkeypatch, capsys):
+    text = "Совсем другой текст.\n"
+    path = chapter(tmp_path, "a.md", text)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 1
+    assert path.read_text(encoding="utf-8") == text
+    out = capsys.readouterr().out
+    assert "ошибок 1" in out and "если их Припять за роды" in out and "не найдено" in out
+
+
+def test_fixup_with_ambiguous_context_is_an_error_and_is_not_applied(tmp_path, monkeypatch, capsys):
+    text = BODY + BODY
+    path = chapter(tmp_path, "a.md", text)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 1
+    assert path.read_text(encoding="utf-8") == text
+    assert "2 раза" in capsys.readouterr().out
+
+
+def test_fixup_for_a_missing_file_is_an_error(tmp_path, monkeypatch, capsys):
+    chapter(tmp_path, "b.md", BODY)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 1
+    assert "нет файла" in capsys.readouterr().out
+
+
+def test_fixup_never_touches_frontmatter(tmp_path, monkeypatch):
+    head = '---\ntitle: "если их Припять за роды"\n---\n'
+    both = chapter(tmp_path, "a.md", head + BODY)
+    only_head = chapter(tmp_path, "b.md", head + "Другой текст.\n")
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP + (("b.md",) + FIXUP[0][1:],))
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 1
+    assert both.read_text(encoding="utf-8") == head + FIXED      # тело исправлено, шапка цела
+    assert only_head.read_text(encoding="utf-8") == head + "Другой текст.\n"   # в шапке не ищем
+
+
+def test_a_bad_fixup_does_not_stop_the_others(tmp_path, monkeypatch):
+    path = chapter(tmp_path, "a.md", BODY)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", (("a.md", "нет такого", "и этого нет"),) + FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 1
+    assert path.read_text(encoding="utf-8") == FIXED
+
+
+def test_two_fixups_in_one_file_apply_one_after_another(tmp_path, monkeypatch):
+    path = chapter(tmp_path, "a.md", "один пауке, два пауке два.\n")
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", (("a.md", "один пауке", "один науке"),
+                                               ("a.md", "два пауке два", "два науке два")))
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 0
+    assert path.read_text(encoding="utf-8") == "один науке, два науке два.\n"
+
+
+def test_report_without_fix_writes_nothing_and_reports_what_would_apply(tmp_path, monkeypatch, capsys):
+    path = chapter(tmp_path, "a.md", BODY)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--passes", "fixups"]) == 0
+    assert path.read_text(encoding="utf-8") == BODY
+    assert "применимо 1" in capsys.readouterr().out
+
+
+def test_fixups_run_alone_and_leave_the_other_passes_alone(tmp_path, monkeypatch):
+    path = chapter(tmp_path, "a.md", BODY + "\n".join(["один"] * 200 + ["одип"] * 10) + "\n")
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "fixups"]) == 0
+    text = path.read_text(encoding="utf-8")
+    assert "принять" in text and "одип" in text
+
+
+def test_a_full_run_applies_fixups_and_is_stable(tmp_path, monkeypatch):
+    path = chapter(tmp_path, "a.md", BODY)
+    monkeypatch.setattr(cleanup_ru, "FIXUPS", FIXUP)
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
+    first = path.read_bytes()
+    assert first.decode("utf-8") == FIXED
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
+    assert path.read_bytes() == first
+
+
+def test_real_table_is_well_formed():
+    assert len(REAL_FIXUPS) == 30
+    assert len({(p, old) for p, old, _ in REAL_FIXUPS}) == 30
+    for rel, old, new in REAL_FIXUPS:
+        assert rel.endswith(".md") and not rel.startswith("/"), rel
+        assert old != new and len(old) == len(new), (rel, old)
+        # меняются только буквы из таблицы CONFUSABLE (регистр — отдельно)
+        for a, b in zip(old, new):
+            if a != b:
+                assert a.lower() == b.lower() or b.lower() in cleanup_ru.CONFUSABLE[a.lower()], (rel, old)
+
+
+def test_real_table_leaves_the_real_uses_alone():
+    # нерв — три места; парод и парода — термин «Поэтики» 12
+    real = {"generation-of-animals/i/01.md", "history-of-animals/iii/06.md",
+            "parts-of-animals/ii/01.md", "poetics/12.md"}
+    assert real.isdisjoint({rel for rel, _, _ in REAL_FIXUPS})
+
+
+@pytest.mark.skipif(not CORPUS_RU.is_dir(), reason="нет каталога corpus-ru")
+def test_real_table_matches_the_committed_corpus():
+    texts = {CORPUS_RU / rel: (CORPUS_RU / rel).read_text(encoding="utf-8")
+             for rel in sorted({rel for rel, _, _ in REAL_FIXUPS})}
+    _, result = cleanup_ru.apply_fixups(texts, REAL_FIXUPS, root=CORPUS_RU, apply=False)
+    assert result.errors == []
+    assert len(result.applied) + len(result.already) == 30
