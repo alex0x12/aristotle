@@ -1,19 +1,38 @@
-"""Поиск систематических ошибок OCR по частотам самого корпуса.
+"""Чистка OCR в русском корпусе: четыре независимых прохода.
 
-Словаря русского языка в системе нет, поэтому опора — на сам корпус: если
-слово встречается много раз в одном написании и единицы раз в другом,
-отличающемся на одну «похожую» букву, редкое написание — кандидат на замену.
-По умолчанию ничего не пишется; правки применяются только с ``--fix`` и только
-там, где замена однозначна.
+1. ``nfc`` — Unicode NFC. Русских разложенных «ё»/«й» в корпусе нет; меняются
+   греческие буквы (оксия U+1F77 → тонос U+03AF: выдержка, набранная с тоносом,
+   не совпадала с текстом) и латинские «ü», «ó» (u + U+0308: знак — не буква, и
+   сверка выдержек режет «Düring» на «du ring»).
+2. ``brackets`` — потерянные угловые скобки вставок издателя: PDF-овские ⟨…⟩
+   распознаны как латинские ``h…i`` (``hвоспоминаниеi`` → ``⟨воспоминание⟩``).
+3. ``hyphens`` — слова, разорванные дефисом (или мягким переносом U+00AD) на
+   конце строки. Жёсткие переносы строк сами по себе безвредны (перевод строки —
+   разделитель), но ``го-\nворит`` сверка выдержек видит как два слова.
+4. ``words`` — одиночные замены похожих букв по частотам самого корпуса.
+
+Словаря русского языка в системе нет, поэтому опора — на сам корпус. Для
+переносов: если склеенная форма ``LR`` встречается в корпусе явно чаще, чем
+``L-R`` (и наоборот), побеждает частая; если обе не встречаются — дефис
+остаётся у русских частиц и приставок (-то, -либо, -нибудь, -ка, -таки, кое-,
+по-…ски/…ому/…ему) и у составных слов, где в левой части уже есть дефис, иначе
+отбрасывается. Всё остальное, где выбор неоднозначен, не трогается и попадает
+в отчёт.
+
+По умолчанию ничего не пишется; правки применяются только с ``--fix``. Повторный
+``--fix`` ничего не меняет. Frontmatter у проходов 2–3 не затрагивается.
 
 Запуск:
     venv/bin/python cleanup_ru.py --report ../corpus-ru
     venv/bin/python cleanup_ru.py --report ../corpus-ru --fix
+    venv/bin/python cleanup_ru.py --report ../corpus-ru --fix --passes nfc,brackets,hyphens
 """
 import argparse
 import re
+import unicodedata
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 # Буквы, которые OCR путает между собой: кириллица н/п/и, греческая π,
 # латиница, похожая на кириллицу. Замена всегда однобуквенная.
@@ -104,12 +123,296 @@ def apply_fixes(text: str, candidates) -> str:
     return text
 
 
+PASSES = ("nfc", "brackets", "hyphens", "words")
+
+CYR = "А-Яа-яЁё"
+LAT = "A-Za-z"
+
+
+def split_frontmatter(text: str) -> tuple[str, str]:
+    """``(frontmatter с закрывающей чертой, тело)``; без frontmatter — ``("", text)``.
+
+    Незакрытый frontmatter считается целиком frontmatter: лучше не тронуть,
+    чем испортить.
+    """
+    if not text.startswith("---\n"):
+        return "", text
+    end = text.find("\n---\n", 3)
+    if end == -1:
+        return text, ""
+    return text[:end + 5], text[end + 5:]
+
+
+# --- 1. Unicode NFC ----------------------------------------------------------
+
+def to_nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
+
+
+# --- 2. Угловые скобки: hвоспоминаниеi -> ⟨воспоминание⟩ -----------------------
+
+# Открывающая: латинская h перед кириллической буквой, не приклеенная к слову.
+# Закрывающая: латинская i после кириллической буквы или знака препинания,
+# не перед буквой. Пара — только открывающая + ближайшая закрывающая без пустой
+# строки между ними; одинокие h и i не трогаются.
+_BRACKET_EVENT = re.compile(
+    rf"(?P<open>(?<![{CYR}{LAT}])h(?=[{CYR}]))"
+    rf"|(?P<close>(?<=[{CYR}.,;:!?…»”)\]])i(?![{CYR}{LAT}]))")
+_BLANK_LINE = re.compile(r"\n[ \t]*\n")
+
+
+def restore_angle_brackets(text: str) -> tuple[str, int]:
+    """Заменяет пары ``h…i`` на ⟨…⟩ (U+27E8/U+27E9); возвращает текст и число пар."""
+    chars = list(text)
+    pending = None
+    count = 0
+    for match in _BRACKET_EVENT.finditer(text):
+        if match.lastgroup == "open":
+            pending = match.start()   # новая открывающая сбрасывает незакрытую
+        elif pending is not None:
+            if _BLANK_LINE.search(text, pending, match.start()):
+                pending = None
+                continue
+            chars[pending] = "⟨"
+            chars[match.start()] = "⟩"
+            pending = None
+            count += 1
+    return "".join(chars), count
+
+
+# --- 3. Переносы слов на конце строки -----------------------------------------
+
+HYPHENS = "-\u00ad"      # дефис и мягкий перенос (U+00AD)
+RATIO = 2                  # «явно чаще»: вдвое и больше
+# «-ка» сюда нарочно не входит: в этом корпусе «ка» в начале строки почти всегда
+# окончание («колокольчи-/ка», «отрыв-/ка»); настоящее «ну-ка» подхватит словарь.
+PARTICLES = {"то", "либо", "нибудь", "таки"}
+
+_TOKEN = re.compile(rf"[{CYR}{LAT}]+(?:-[{CYR}{LAT}]+)*")
+# Левая часть: хвост строки «буквы[-буквы…]» + дефис/мягкий перенос в самом конце.
+_TAIL = re.compile(rf"((?:[{CYR}{LAT}]+-)*[{CYR}{LAT}]+)([{HYPHENS}])$")
+# Первый токен следующей строки: слово, затем (необязательно) номер сноски
+# из 1–3 цифр и закрывающая пунктуация (в том числе ⟩ и тире), и пробел или конец.
+_PUNCT = r"[.,;:!?…»”)\]⟩—–]*"
+_NEXT_CYR = re.compile(rf"([а-яё]+(?:-[а-яё]+)*)(\d{{0,3}}{_PUNCT})(?=\s|$)")
+_NEXT_LAT = re.compile(rf"([a-z]+(?:-[a-z]+)*)(\d{{0,3}}{_PUNCT})(?=\s|$)")
+
+
+class Join(NamedTuple):
+    kind: str      # drop-dict | keep-dict | drop-unseen | keep-rule | tie-drop | tie-keep
+    hyphen: str    # какой знак стоял в конце строки: "-" или U+00AD
+    left: str
+    right: str
+    result: str    # слово после склейки
+
+
+class Skip(NamedTuple):
+    reason: str    # next-blank | next-not-word | next-compound | mixed-script | left-upper | heading
+    line: str
+
+
+class Dehyphenated(NamedTuple):
+    text: str
+    joins: list
+    skipped: list
+
+
+def _key(word: str) -> str:
+    """Ключ частотного словаря: регистр и «ё» не различаются (как в сверке)."""
+    return word.lower().replace("ё", "е")
+
+
+def hyphen_counts(texts) -> Counter:
+    """Сколько раз каждое слово (в том числе через дефис) встречается в текстах."""
+    counts: Counter = Counter()
+    for text in texts:
+        counts.update(_key(word) for word in _TOKEN.findall(text))
+    return counts
+
+
+def _keeps_hyphen(left: str, right: str) -> bool:
+    """Дефис остаётся там, где русская орфография требует его в любом случае."""
+    left, right = _key(left), _key(right)
+    if "-" in left or right in PARTICLES or left == "кое":
+        return True
+    return left == "по" and right.endswith(("ски", "ому", "ему"))
+
+
+def _decide(left: str, right: str, counts: Counter) -> tuple[str, bool]:
+    """``(kind, оставить_дефис)`` по частотам корпуса, иначе по правилу."""
+    joined = counts[_key(left + right)]
+    hyphenated = counts[_key(left + "-" + right)]
+    if joined >= RATIO * hyphenated and (joined or hyphenated):
+        return "drop-dict", False
+    if hyphenated >= RATIO * joined and (joined or hyphenated):
+        return "keep-dict", True
+    seen = "tie" if (joined or hyphenated) else None
+    if _keeps_hyphen(left, right):
+        return ("tie-keep" if seen else "keep-rule"), True
+    return ("tie-drop" if seen else "drop-unseen"), False
+
+
+def dehyphenate(body: str, counts: Counter) -> Dehyphenated:
+    """Склеивает слова, разорванные на конце строки; тело главы без frontmatter.
+
+    Первый токен следующей строки переезжает на строку с дефисом вместе с
+    завершающей пунктуацией; остаток следующей строки остаётся строкой (если
+    остатка нет — строка исчезает). Через пустую строку, заголовок и строку,
+    начинающуюся не со строчного слова того же алфавита, не склеиваем.
+    """
+    lines = body.split("\n")
+    out: list[str] = []
+    joins: list[Join] = []
+    skipped: list[Skip] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        match = _TAIL.search(line) if line[-1:] in HYPHENS and line else None
+        if match is None:
+            out.append(line)
+            i += 1
+            continue
+        reason = None
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        left, hyphen = match.group(1), match.group(2)
+        if line.startswith("#"):
+            reason = "heading"
+        elif left[-1].isupper():
+            reason = "left-upper"
+        elif not nxt.strip():
+            reason = "next-blank"
+        else:
+            latin = left[-1] in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            token = (_NEXT_LAT if latin else _NEXT_CYR).match(nxt)
+            if token is None:
+                other = _NEXT_CYR if latin else _NEXT_LAT
+                reason = "mixed-script" if other.match(nxt) else "next-not-word"
+        if reason is not None:
+            skipped.append(Skip(reason, line))
+            out.append(line)
+            i += 1
+            continue
+        right = token.group(1)
+        kind, keep = _decide(left, right, counts)
+        if "-" in right and kind in ("drop-unseen", "tie-drop"):
+            # «сама-/по-себе-десятка»: дефис на разрыве может быть и частью
+            # составного слова; без подтверждения корпусом не склеиваем
+            skipped.append(Skip("next-compound", line))
+            out.append(line)
+            i += 1
+            continue
+        sep = "-" if keep else ""
+        out.append(line[:match.end(1)] + sep + nxt[:token.end()])
+        joins.append(Join(kind, hyphen, left, right, left + sep + right))
+        rest = nxt[token.end():].lstrip(" ")
+        if rest:
+            lines[i + 1] = rest
+            i += 1
+        else:
+            i += 2
+    return Dehyphenated("\n".join(out), joins, skipped)
+
+
+# --- конвейер -----------------------------------------------------------------
+
+class Report(NamedTuple):
+    nfc_files: list           # пути, где NFC что-то поменял
+    bracket_pairs: int
+    bracket_files: list
+    joins: list               # [(путь, Join)]
+    skipped: list             # [(путь, Skip)]
+    candidates: list          # [(искажённое, правильное, сколько_раз)]
+
+
+def clean(texts: dict, passes=PASSES, apply_words: bool = True) -> tuple[dict, Report]:
+    """Прогоняет выбранные проходы по ``{путь: текст}``; возвращает новые тексты.
+
+    ``apply_words=False`` только ищет кандидатов прохода ``words`` и не применяет
+    замены: отчёту они не нужны, а применение по всему корпусу занимает минуты.
+    """
+    texts = dict(texts)
+    nfc_files, bracket_files, joins, skipped = [], [], [], []
+    bracket_pairs = 0
+
+    if "nfc" in passes:
+        for path, text in texts.items():
+            fixed = to_nfc(text)
+            if fixed != text:
+                nfc_files.append(path)
+                texts[path] = fixed
+
+    if "brackets" in passes:
+        for path, text in texts.items():
+            head, body = split_frontmatter(text)
+            body, count = restore_angle_brackets(body)
+            if count:
+                bracket_files.append(path)
+                bracket_pairs += count
+                texts[path] = head + body
+
+    if "hyphens" in passes:
+        counts = hyphen_counts(split_frontmatter(t)[1] for t in texts.values())
+        for path, text in texts.items():
+            head, body = split_frontmatter(text)
+            result = dehyphenate(body, counts)
+            joins.extend((path, j) for j in result.joins)
+            skipped.extend((path, s) for s in result.skipped)
+            if result.joins:
+                texts[path] = head + result.text
+
+    candidates = []
+    if "words" in passes:
+        candidates = suggest("\n".join(texts.values()))
+        if apply_words:
+            texts = {path: apply_fixes(text, candidates) for path, text in texts.items()}
+
+    return texts, Report(nfc_files, bracket_pairs, bracket_files, joins,
+                         skipped, candidates)
+
+
+def _passes_arg(value: str) -> tuple:
+    chosen = tuple(item for item in value.split(",") if item)
+    unknown = [item for item in chosen if item not in PASSES]
+    if unknown or not chosen:
+        raise argparse.ArgumentTypeError(
+            f"неизвестные проходы {unknown or value!r}; допустимы: {', '.join(PASSES)}")
+    return chosen
+
+
+def print_report(report: Report, files: int, passes) -> None:
+    print(f"файлов: {files}")
+    if "nfc" in passes:
+        print(f"NFC: файлов с разложенными символами — {len(report.nfc_files)}")
+    if "brackets" in passes:
+        print(f"скобки ⟨…⟩: восстановлено вставок {report.bracket_pairs} "
+              f"в {len(report.bracket_files)} файлах")
+    if "hyphens" in passes:
+        kinds = Counter(j.kind for _, j in report.joins)
+        hyphens = Counter(j.hyphen for _, j in report.joins)
+        reasons = Counter(s.reason for _, s in report.skipped)
+        print(f"переносы: склеено {len(report.joins)} "
+              f"(дефис «-»: {hyphens['-']}, мягкий U+00AD: {hyphens[chr(0xAD)]})")
+        for kind in ("drop-dict", "keep-dict", "drop-unseen", "keep-rule",
+                     "tie-drop", "tie-keep"):
+            print(f"    {kind:12s} {kinds[kind]}")
+        print(f"переносы: не тронуто {len(report.skipped)} "
+              f"({', '.join(f'{r}: {n}' for r, n in sorted(reasons.items())) or '—'})")
+    if "words" in passes:
+        print(f"слова: кандидатов {len(report.candidates)}")
+        for wrong, right, count in report.candidates[:50]:
+            print(f"{count:4d}  {wrong} -> {right}")
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Чистка OCR по частотам корпуса")
+    parser = argparse.ArgumentParser(description="Чистка OCR в русском корпусе")
     parser.add_argument("--report", required=True,
                         help="каталог корпуса (рекурсивно ищутся *.md)")
     parser.add_argument("--fix", action="store_true",
-                        help="применить однозначные замены")
+                        help="записать правки (без него — только отчёт)")
+    parser.add_argument("--passes", type=_passes_arg, default=PASSES,
+                        metavar="СПИСОК",
+                        help=f"какие проходы выполнять через запятую (по умолчанию все): "
+                             f"{','.join(PASSES)}")
     args = parser.parse_args(argv)
 
     root = Path(args.report)
@@ -118,19 +421,15 @@ def main(argv=None) -> int:
         print(f"в {root} нет файлов *.md")
         return 0
 
-    text = "\n".join(path.read_text(encoding="utf-8") for path in files)
-    candidates = suggest(text)
+    original = {path: path.read_text(encoding="utf-8") for path in files}
+    fixed, report = clean(original, args.passes, apply_words=args.fix)
 
     if args.fix:
         for path in files:
-            original = path.read_text(encoding="utf-8")
-            fixed = apply_fixes(original, candidates)
-            if fixed != original:
-                path.write_text(fixed, encoding="utf-8", newline="\n")
+            if fixed[path] != original[path]:
+                path.write_text(fixed[path], encoding="utf-8", newline="\n")
 
-    print(f"файлов: {len(files)}, кандидатов: {len(candidates)}")
-    for wrong, right, count in candidates[:50]:
-        print(f"{count:4d}  {wrong} -> {right}")
+    print_report(report, len(files), args.passes)
     return 0
 
 
