@@ -131,9 +131,10 @@ PowerShell или Windows Terminal (справка — `.\build.cmd help`, пр�
 
 Отличается от Unix только то, где что лежит и как оно добывается:
 
-- **Файлы пользователя** — все в `%LOCALAPPDATA%\aristotle\`: `config.json`,
-  `keys.json`, журналы бесед `*.jsonl` и корзина `trash\`. Local, а не
-  Roaming: ключ не должен уезжать на другие машины вместе с роуминг-профилем.
+- **Файлы пользователя** — все в `%LOCALAPPDATA%\aristotle\`: `config.json`
+  и `keys.json` лежат в самом каталоге, журналы бесед `*.jsonl` и корзина
+  `trash\` — в подкаталоге `history\`. Local, а не Roaming: ключ не должен
+  уезжать на другие машины вместе с роуминг-профилем.
   Права 0600 и 0700 заменяет ACL каталога профиля — файлы доступны только
   вашему пользователю.
 - **Установка.** `.\build.cmd install` кладёт `aristotle.exe` в
@@ -173,7 +174,7 @@ make web            # или ./aristotle web; на Windows — .\build.cmd web
 
 **Беседы.** Журналы — те же файлы, что и у консоли,
 `~/.local/share/aristotle/*.jsonl` (на Windows —
-`%LOCALAPPDATA%\aristotle\`). Консольные беседы видны в списке (в старых
+`%LOCALAPPDATA%\aristotle\history\`). Консольные беседы видны в списке (в старых
 журналах сверка цитат не сохранена, и это помечено), а веб-беседу можно
 продолжить в консоли:
 `./aristotle -resume ~/.local/share/aristotle/<имя>.jsonl`. Удалённая

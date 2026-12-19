@@ -368,7 +368,7 @@ func checkSearchInput(q, group string) string {
 func indexHint(lang string) string {
 	tool := "make"
 	if runtime.GOOS == "windows" {
-		tool = `.\\build.cmd`
+		tool = `.\build.cmd`
 	}
 	if lang == langRu {
 		return tool + " index-ru"

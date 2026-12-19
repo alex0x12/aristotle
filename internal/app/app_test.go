@@ -171,7 +171,7 @@ func TestDefaultPathsUnderHome(t *testing.T) {
 		}
 		if p.Config != `C:\Users\тест\AppData\Local\aristotle\config.json` ||
 			p.Keys != `C:\Users\тест\AppData\Local\aristotle\keys.json` ||
-			p.History != `C:\Users\тест\AppData\Local\aristotle` {
+			p.History != `C:\Users\тест\AppData\Local\aristotle\history` {
 			t.Fatalf("пути = %+v", p)
 		}
 		return
