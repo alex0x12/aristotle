@@ -1,5 +1,5 @@
-// Та же нормализация, что render.Normalize на сервере: нижний регистр, буквы
-// и цифры как есть, всё прочее — один пробел. Плюс карта: для каждой единицы
+// Та же нормализация, что render.Normalize на сервере: нижний регистр, «ё» как
+// «е», буквы и цифры как есть, всё прочее — один пробел. Плюс карта: для каждой единицы
 // UTF-16 нормализованной строки — индекс символа в исходном тексте, чтобы
 // найденное в нормализованном виде подсветить в настоящем.
 // Как unicode.IsLetter || unicode.IsDigit в Go: IsDigit — только десятичные
@@ -14,7 +14,8 @@ export function normalizeWithMap(text) {
   for (let i = 0; i < text.length;) {
     const ch = String.fromCodePoint(text.codePointAt(i));
     if (WORD.test(ch)) {
-      const low = ch.toLowerCase();
+      // «ё» и «е» — по одной единице UTF-16, длина и карта не сбиваются.
+      const low = ch.toLowerCase().replace('ё', 'е');
       for (let k = 0; k < low.length; k++) map.push(i);
       norm += low;
       prevSpace = false;

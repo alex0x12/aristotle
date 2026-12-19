@@ -72,6 +72,7 @@ export async function showLibrary(center, path) {
   let cur = '';   // открытая глава
   let found = null; // последний удачный поиск: { q, hits }
   let seq = 0;    // ответ устаревшего запроса не должен затирать новый
+  let worksSeq = 0; // то же для оглавления: ответ прежнего языка опоздал к новому
   let ctl = null; // обрыв запроса, который идёт сейчас
 
   // paintLang — подпись поля и нажатая кнопка переключателя.
@@ -202,10 +203,14 @@ export async function showLibrary(center, path) {
 
   // loadWorks — оглавление выбранного языка. Русский корпус лежит отдельно и
   // отдаёт русские названия в поле work, поэтому title_ru у него нет.
+  // Возвращает false, если запрос устарел (язык успели переключить ещё раз):
+  // ни оглавление, ни ошибка тогда не рисуются, а вызывающему делать нечего.
   const loadWorks = async () => {
+    const my = ++worksSeq;
     worksBox.textContent = 'загружаю оглавление…';
     try {
       const works = (await get('/api/corpus/works' + (lang === 'ru' ? '?lang=ru' : ''))) ?? [];
+      if (my !== worksSeq) return false;
       const byGroup = {};
       for (const w of works) (byGroup[w.group ?? ''] ??= []).push(w);
       // Сервер сортирует по английскому названию, а читатель ищет по русскому.
@@ -222,8 +227,10 @@ export async function showLibrary(center, path) {
           ).join('')}</div></div>`).join('')).join('');
       mark(cur);
     } catch (e) {
+      if (my !== worksSeq) return false;
       worksBox.innerHTML = `<p class="status">оглавление не загрузилось: ${esc(reason(e))}</p>`;
     }
+    return true;
   };
 
   // Переключатель языка: меняет оглавление, поиск и открытую главу. Адрес
@@ -242,7 +249,8 @@ export async function showLibrary(center, path) {
     // оставляем на библиотеке, чтобы перезагрузка не открыла чужой путь.
     if (location.hash !== '#/library') history.replaceState(null, '', '#/library');
     begin();
-    await loadWorks();
+    // Устаревшее оглавление: язык переключили ещё раз, остальное доделает тот щелчок.
+    if (!await loadWorks()) return;
     if (input.value.trim()) await doSearch();
     else show('');
   });

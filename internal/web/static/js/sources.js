@@ -1,4 +1,4 @@
-import { get, esc } from './api.js';
+import { get, esc, setLang } from './api.js';
 import { findExcerpt } from './normalize.js';
 import { quoteHead } from './titles.js';
 
@@ -60,6 +60,16 @@ export async function openSource(b) {
     holder.innerHTML = (ranges.length ? '' : `<p class="en">${esc(b.en)}</p>`) +
       paragraphs(chText, ranges) +
       `<p class="lib-link"><a href="#/library/${encodeURI(b.chapter)}">ЧИТАТЬ В БИБЛИОТЕКЕ</a></p>`;
+    // Библиотека берёт язык из общего ключа, а путь главы без языка указывает на
+    // чужой текст (в русском корпусе других глав и другая нумерация). Поэтому
+    // перед переходом ставим язык самой врезки; у старых врезок lang нет — они
+    // английские. Беседа при возврате перерисовывает переключатель из того же
+    // ключа (showDialog). Щелчок «в новой вкладке» оставляет эту страницу на
+    // месте: ключ там менять нельзя, переключатель беседы разошёлся бы с ходом.
+    holder.querySelector('.lib-link a').addEventListener('click', e => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      setLang(b.lang === 'ru' ? 'ru' : 'en');
+    });
     holder.querySelector('mark')?.scrollIntoView({ block: 'center' });
   } catch (e) {
     holder.textContent = 'глава не открылась: ' + e.message;
