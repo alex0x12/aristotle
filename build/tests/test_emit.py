@@ -51,3 +51,10 @@ def test_write_creates_file(tmp_path):
     path = emit.write(tmp_path, WORK, CH, "W. D. Ross")
     assert path.exists()
     assert path.relative_to(tmp_path) == Path("nicomachean-ethics/i/07.md")
+
+
+def test_write_uses_lf(tmp_path):
+    """Файл корпуса — с LF на любой системе: в Windows текстовый режим
+    подставил бы CRLF, и файл разошёлся бы с тем, что лежит в git."""
+    path = emit.write(tmp_path, WORK, CH, "W. D. Ross")
+    assert b"\r" not in path.read_bytes()

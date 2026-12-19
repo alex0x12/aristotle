@@ -294,7 +294,7 @@ def write(root: Path, slug: str, chapters) -> int:
         path = root / parse_pdf.chapter_path(slug, ch.book, ch.number)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(frontmatter(cfg, ch.book, ch.number) + ch.text + "\n",
-                        encoding="utf-8")
+                        encoding="utf-8", newline="\n")
     return len(chapters)
 
 

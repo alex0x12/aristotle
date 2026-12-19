@@ -10,6 +10,7 @@
 умеет открывать, это единственный замер поиска."""
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -23,8 +24,10 @@ ROOT = HERE.parent
 
 
 def run_qmd(*args: str) -> str:
-    done = subprocess.run(["qmd", *args], capture_output=True, text=True,
-                          check=True, timeout=300)
+    # shutil.which: на Windows npm ставит qmd.cmd, а CreateProcess само
+    # расширения не подставляет — по имени «qmd» программа не нашлась бы.
+    done = subprocess.run([shutil.which("qmd") or "qmd", *args], capture_output=True,
+                          text=True, encoding="utf-8", check=True, timeout=300)
     return done.stdout
 
 

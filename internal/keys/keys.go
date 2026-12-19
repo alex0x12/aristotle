@@ -1,6 +1,7 @@
-// Package keys хранит единственный ключ API в ~/.config/aristotle/keys.json
-// ({"key": "…"}, права 0600). Другого источника ключа нет: переменные
-// окружения не читаются нигде.
+// Package keys хранит единственный ключ API в keys.json ({"key": "…"}) — на
+// Unix в ~/.config/aristotle с правами 0600, на Windows в %LOCALAPPDATA%\
+// aristotle, где доступ определяет ACL профиля. Другого источника ключа нет:
+// переменные окружения не читаются нигде.
 package keys
 
 import (

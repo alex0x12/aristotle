@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/alex0x12/aristotle/internal/chat"
 	"github.com/alex0x12/aristotle/internal/config"
 	"github.com/alex0x12/aristotle/internal/provider"
+	"github.com/alex0x12/aristotle/internal/testutil"
 )
 
 // Испорченный config.json не должен гасить интерфейс: сервер переходит на
@@ -223,7 +225,7 @@ func TestPutSettingsOverBrokenConfigBacksItUpFirst(t *testing.T) {
 			if err != nil || string(data) != original {
 				t.Fatalf("копия %q, %v", data, err)
 			}
-			if fi, _ := os.Stat(backup); fi.Mode().Perm() != 0o600 {
+			if fi, _ := os.Stat(backup); !testutil.Private(fi, false) {
 				t.Errorf("права копии %v", fi.Mode().Perm())
 			}
 			// второй PUT: файл уже в порядке — копия не нужна и не тронута
@@ -269,6 +271,9 @@ func TestPutSettingsRefusesWhenBackupCannotBeMade(t *testing.T) {
 		}
 	})
 	t.Run("каталог без записи", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("chmod не отбирает запись в каталог: доступ на Windows определяют ACL")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("root пишет в любой каталог")
 		}

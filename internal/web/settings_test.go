@@ -22,6 +22,7 @@ import (
 	"github.com/alex0x12/aristotle/internal/config"
 	"github.com/alex0x12/aristotle/internal/keys"
 	"github.com/alex0x12/aristotle/internal/provider"
+	"github.com/alex0x12/aristotle/internal/testutil"
 )
 
 var cyrillicRe = regexp.MustCompile(`[а-яА-ЯёЁ]`)
@@ -156,7 +157,7 @@ func TestPutSettingsSavesAndReturnsDocument(t *testing.T) {
 		t.Fatalf("поля файла: %s", data)
 	}
 	st, _ := os.Stat(s.Paths.Config)
-	if st.Mode().Perm() != 0o600 {
+	if !testutil.Private(st, false) {
 		t.Fatalf("права config.json %v", st.Mode().Perm())
 	}
 	// GET видит то же; следующий ход идёт с новым подключением (см. TestTurnUsesSavedSettings).
@@ -350,7 +351,7 @@ func TestKeyEndpoints(t *testing.T) {
 		t.Fatalf("сохранён %q (пробелы по краям должны срезаться)", k)
 	}
 	st, err := os.Stat(s.Paths.Keys)
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || !testutil.Private(st, false) {
 		t.Fatalf("права keys.json: %v, %v", st.Mode().Perm(), err)
 	}
 	if got := getSettings(t, h); !got.Key.Set || got.Key.Hint != "…a1b2" {

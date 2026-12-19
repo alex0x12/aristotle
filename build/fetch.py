@@ -48,5 +48,5 @@ def fetch(url: str, cache_dir: Path) -> str:
     if "<HTML" in body[:4096].upper():
         raise FetchError(
             f"подмена главной страницей вместо текста: {url}")
-    path.write_text(body, encoding="utf-8")
+    path.write_text(body, encoding="utf-8", newline="\n")
     return body

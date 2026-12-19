@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -157,9 +158,26 @@ func TestLastUserMessageSkipsToolResultCarriers(t *testing.T) {
 	}
 }
 
+// Раскладка путей зависит от системы; переменная окружения, из которой берётся
+// корень, — тоже.
 func TestDefaultPathsUnderHome(t *testing.T) {
+	var p Paths
+	var err error
+	if runtime.GOOS == "windows" {
+		t.Setenv("LocalAppData", `C:\Users\тест\AppData\Local`)
+		p, err = DefaultPaths()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Config != `C:\Users\тест\AppData\Local\aristotle\config.json` ||
+			p.Keys != `C:\Users\тест\AppData\Local\aristotle\keys.json` ||
+			p.History != `C:\Users\тест\AppData\Local\aristotle\history` {
+			t.Fatalf("пути = %+v", p)
+		}
+		return
+	}
 	t.Setenv("HOME", "/home/тест")
-	p, err := DefaultPaths()
+	p, err = DefaultPaths()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +191,8 @@ func TestDefaultPathsUnderHome(t *testing.T) {
 func TestNewHistoryPathIsUTCStamp(t *testing.T) {
 	msk := time.FixedZone("MSK", 3*3600)
 	got := NewHistoryPath("/жур", time.Date(2026, 11, 18, 13, 4, 5, 0, msk))
-	if got != "/жур/2026-11-18T10-04-05.jsonl" {
-		t.Fatalf("NewHistoryPath = %q", got)
+	if want := filepath.Join("/жур", "2026-11-18T10-04-05.jsonl"); got != want {
+		t.Fatalf("NewHistoryPath = %q, ожидалось %q", got, want)
 	}
 }
 

@@ -47,5 +47,7 @@ def write(root: Path, work: Work, chapter: Chapter,
           translator: str | None) -> Path:
     path = Path(root) / chapter_path(work, chapter)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render(work, chapter, translator), encoding="utf-8")
+    # newline="\n": в текстовом режиме Windows пишет CRLF, а корпус в git с LF.
+    path.write_text(render(work, chapter, translator), encoding="utf-8",
+                    newline="\n")
     return path

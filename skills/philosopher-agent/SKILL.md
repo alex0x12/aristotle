@@ -86,6 +86,9 @@ philosophers/<slug>/
    `references/sources-and-rights.md`).
 4. `make corpus PHILOSOPHER=<slug>`.
 
+На Windows те же цели у `build.cmd`, пакет — ключом:
+`.\build.cmd corpus -Philosopher <slug>` (также `test-py`, `index`, `recall`).
+
 Глава — законченный ход рассуждения, один файл на главу; ссылка вида
 `<Title> <Книга>.<Глава>` строится сама.
 
