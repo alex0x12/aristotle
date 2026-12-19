@@ -846,6 +846,36 @@ func TestPrepareSessionSwitchesCollectionBackAndForth(t *testing.T) {
 	}
 }
 
+// Язык из адреса хода доходит до сессии: ?lang=ru — русская коллекция, без
+// параметра — английская (finderFor и prepareSession по отдельности проверены в
+// TestFinderForLanguageUsesSeparateCollections и TestPrepareSessionSwitchesCollection…;
+// здесь — весь путь от адреса). Ответ модели без обращений к поиску, так что qmd
+// не запускается; сессия остаётся в беседе, по ней и видно выбранный поиск.
+func TestTurnLangReachesSessionSearcher(t *testing.T) {
+	p := &captureProvider{}
+	s := newTestServer(t, p, nil)
+	s.Finder = nil
+	h := s.Handler()
+	for _, tc := range []struct{ query, collection, dir string }{
+		{"?lang=ru", "aristotle-ru", "corpus-ru"},
+		{"", "aristotle", "corpus"},
+		{"?lang=en", "aristotle", "corpus"},
+		{"?lang=ru", "aristotle-ru", "corpus-ru"},
+	} {
+		rec := do(t, h, http.MethodPost, "/api/conversations/"+convID+"/turns"+tc.query, `{"text":"вопрос"}`)
+		if rec.Code != 200 {
+			t.Fatalf("%q: код %d: %s", tc.query, rec.Code, rec.Body.String())
+		}
+		sr, ok := s.conv(convID).session.Corpus.(*corpus.Searcher)
+		if !ok {
+			t.Fatalf("%q: поиск сессии не *corpus.Searcher", tc.query)
+		}
+		if sr.Collection != tc.collection || sr.Root != filepath.Join(s.Root, tc.dir) {
+			t.Errorf("%q: коллекция %q, каталог %q", tc.query, sr.Collection, sr.Root)
+		}
+	}
+}
+
 func TestTurnRejectsUnknownCorpusLang(t *testing.T) {
 	p := &captureProvider{}
 	s := newTestServer(t, p, fakeFinder{})
