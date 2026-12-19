@@ -1,4 +1,4 @@
-"""Чистка OCR в русском корпусе: пять независимых проходов.
+"""Чистка OCR в русском корпусе: шесть независимых проходов.
 
 1. ``nfc`` — Unicode NFC. Русских разложенных «ё»/«й» в корпусе нет; меняются
    греческие буквы (оксия U+1F77 → тонос U+03AF: выдержка, набранная с тоносом,
@@ -17,6 +17,12 @@
    одной буквой (это дело ``words``), если цель сама не самая частая в своей
    окрестности до двух подмен (``имеппо`` рядом с ``именно``) или если подходящих
    целей несколько. Регистр сохраняется, как у ``words``.
+6. ``frequent`` — частые искажения: слово встречается от 3 до 40 раз, а его двойник
+   в одну-две подмены — не реже чем в десять раз чаще (``одип`` → ``один``). Те же
+   защиты, что у ``words2``: двойник — самая частая форма в своей окрестности,
+   подходящий двойник один, длина не меньше MIN_LEN. Диапазон частот не пересекается
+   с ``words``/``words2`` (до двух раз). Настоящие слова — в множестве EXCLUDE, их не
+   переписывает ни один из проходов. Frontmatter проход не трогает.
 
 Словаря русского языка в системе нет, поэтому опора — на сам корпус. Для
 переносов: если склеенная форма ``LR`` встречается в корпусе явно чаще, чем
@@ -27,7 +33,7 @@
 в отчёт.
 
 По умолчанию ничего не пишется; правки применяются только с ``--fix``. Повторный
-``--fix`` ничего не меняет: проходы ``words`` и ``words2`` повторяются, пока находят
+``--fix`` ничего не меняет: проходы ``words``, ``words2`` и ``frequent`` повторяются, пока находят
 кандидатов (замена меняет частоты, от них зависят пороги). Frontmatter у проходов
 ``brackets`` и ``hyphens`` не затрагивается.
 
@@ -70,6 +76,34 @@ MAX_BAD = 2          # искажённая форма должна быть р�
 MIN_GOOD = 5         # правильная — частой
 RATIO = 3            # и заметно чаще искажённой
 
+# Проход frequent: искажение, которое по частоте уже не «редкое», но двойник в
+# разы чаще. Диапазон не пересекается с MAX_BAD, так что words/words2 и frequent
+# никогда не берут одно и то же слово.
+FREQ_MIN_BAD = MAX_BAD + 1
+FREQ_MAX_BAD = 40
+FREQ_RATIO = 10
+
+# Настоящие слова, которые нельзя переписывать, даже если они подходят по частотам
+# (н/п/и — пары, где обе формы существуют). Только строчные формы; проверяет каждый
+# проход, который заменяет слова. Заполнено по ручному просмотру всех кандидатов
+# прохода frequent, причина у каждого слова в комментарии.
+EXCLUDE = frozenset({
+    # нерв: «между нервом и веной» («История животных» III.6), «между мясом и
+    # нервом» («О частях животных» II.1), «каким-то нервом или костью» («О
+    # возникновении животных» I.1); искажение «первом» — лишь одно (О душе III.3)
+    "нервом",
+    # парод: песнь хора при выходе, «парод есть первая целая речь хора»
+    # («Поэтика» 12); в «Политике» и «Этике» это искажённое «народ»
+    "парод",
+    "парода",   # то же, родительный падеж: «до хорового парода»
+    # настоящие слова и имена, которые в этом корпусе везде оказались искажёнными
+    # «науке», «наши», «свои», «принять», но правило не должно их переписывать:
+    "пауке",    # паук, дат./предл. падеж
+    "паши",     # паша (титул), мн. число и род. падеж
+    "своп",     # своп (swap)
+    "припять",  # Припять — название реки и города (в корпусе: «Припять за роды»)
+})
+
 
 def _variants(word: str):
     """Все однобуквенные замены слова на «похожие» буквы."""
@@ -84,7 +118,7 @@ def suggest(text: str) -> list[tuple[str, str, int]]:
     counts = Counter(w.lower() for w in WORD_RE.findall(text))
     best: dict[str, tuple[str, str, int]] = {}
     for wrong, bad_count in counts.items():
-        if bad_count > MAX_BAD or len(wrong) < MIN_LEN:
+        if bad_count > MAX_BAD or len(wrong) < MIN_LEN or wrong in EXCLUDE:
             continue
         for variant in _variants(wrong):
             if variant == wrong:
@@ -157,7 +191,7 @@ def suggest2(text: str) -> Suggest2:
 
     candidates, garbled, ambiguous = [], [], []
     for wrong, bad_count in counts.items():
-        if bad_count > MAX_BAD or len(wrong) < MIN_LEN:
+        if bad_count > MAX_BAD or len(wrong) < MIN_LEN or wrong in EXCLUDE:
             continue
         if any(good(v, bad_count) for v in _variants(wrong) if v != wrong):
             continue
@@ -174,6 +208,51 @@ def suggest2(text: str) -> Suggest2:
     key = lambda item: (-item[2], item[0])
     return Suggest2(sorted(candidates, key=key), sorted(garbled, key=key),
                     sorted(ambiguous, key=key))
+
+
+class SuggestFrequent(NamedTuple):
+    candidates: list     # [(искажённое, правильное, сколько_раз)]
+    garbled: list        # двойники по порогу есть, но все сами искажены
+    ambiguous: list      # подходящих двойников два и больше
+    excluded: list       # подходило бы, но слово в EXCLUDE: [(слово, [цели], n)]
+
+
+def suggest_frequent(text: str) -> SuggestFrequent:
+    """Частые искажения: слово встречается FREQ_MIN_BAD…FREQ_MAX_BAD раз, а двойник
+    в одну-две подмены из CONFUSABLE — не реже чем в FREQ_RATIO раз чаще.
+
+    Те же защиты, что у ``suggest2``: двойник должен быть самой частой формой в
+    своей окрестности до двух подмен (``_dominant``), подходящих двойников не больше
+    одного, длина не меньше MIN_LEN; слова из EXCLUDE не трогаются никогда.
+    Диапазон частот не пересекается с ``words``/``words2`` (там до MAX_BAD раз).
+    """
+    counts = Counter(w.lower() for w in WORD_RE.findall(text))
+    candidates, garbled, ambiguous, excluded = [], [], [], []
+    for wrong, n in counts.items():
+        if not FREQ_MIN_BAD <= n <= FREQ_MAX_BAD or len(wrong) < MIN_LEN:
+            continue
+        targets = {v for v in itertools.chain(_variants(wrong), _variants2(wrong))
+                   if v != wrong and counts.get(v, 0) >= FREQ_RATIO * n}
+        if not targets:
+            continue
+        dominant = sorted(t for t in targets if _dominant(t, counts))
+        if wrong in EXCLUDE:
+            excluded.append((wrong, dominant or sorted(targets), n))
+        elif len(dominant) == 1:
+            candidates.append((wrong, dominant[0], n))
+        elif dominant:
+            ambiguous.append((wrong, dominant, n))
+        else:
+            garbled.append((wrong, sorted(targets), n))
+    key = lambda item: (-item[2], item[0])
+    return SuggestFrequent(sorted(candidates, key=key), sorted(garbled, key=key),
+                           sorted(ambiguous, key=key), sorted(excluded, key=key))
+
+
+def apply_fixes_body(text: str, candidates) -> str:
+    """То же, что ``apply_fixes``, но frontmatter (названия, имена) не трогается."""
+    head, body = split_frontmatter(text)
+    return head + apply_fixes(body, candidates)
 
 
 def _replace_word(match: re.Match, right: str) -> str:
@@ -195,7 +274,7 @@ def apply_fixes(text: str, candidates) -> str:
     return text
 
 
-PASSES = ("nfc", "brackets", "hyphens", "words", "words2")
+PASSES = ("nfc", "brackets", "hyphens", "words", "words2", "frequent")
 
 CYR = "А-Яа-яЁё"
 LAT = "A-Za-z"
@@ -397,6 +476,10 @@ class Report(NamedTuple):
     candidates2: list         # words2: то же, две подмены
     garbled: list             # words2: цель сама искажена
     ambiguous: list           # words2: подходящих целей две и больше
+    frequent: list            # frequent: [(искажённое, правильное, сколько_раз)]
+    frequent_garbled: list    # frequent: двойник сам искажён
+    frequent_ambiguous: list  # frequent: двойников два и больше
+    frequent_excluded: list   # frequent: подходит, но слово в EXCLUDE
 
 
 MAX_WORD_ROUNDS = 5     # замена поднимает частоты и может открыть следующую
@@ -439,6 +522,7 @@ def clean(texts: dict, passes=PASSES, apply_words: bool = True) -> tuple[dict, R
                 texts[path] = head + result.text
 
     candidates, candidates2, garbled, ambiguous = [], [], [], []
+    frequent, f_garbled, f_ambiguous, f_excluded = [], [], [], []
     # Замены меняют частоты слов, а от них зависят пороги, поэтому проходы
     # повторяются до неподвижной точки: тогда повторный запуск ничего не найдёт.
     # Без применения (отчёт) достаточно одного круга.
@@ -458,11 +542,20 @@ def clean(texts: dict, passes=PASSES, apply_words: bool = True) -> tuple[dict, R
                 texts = {path: apply_fixes(text, found2.candidates)
                          for path, text in texts.items()}
                 changed = True
+        if "frequent" in passes:
+            found3 = suggest_frequent("\n".join(texts.values()))
+            frequent.extend(found3.candidates)
+            f_garbled, f_ambiguous, f_excluded = found3.garbled, found3.ambiguous, found3.excluded
+            if found3.candidates and apply_words:
+                texts = {path: apply_fixes_body(text, found3.candidates)
+                         for path, text in texts.items()}
+                changed = True
         if not changed:
             break
 
     return texts, Report(nfc_files, bracket_pairs, bracket_files, joins,
-                         skipped, candidates, candidates2, garbled, ambiguous)
+                         skipped, candidates, candidates2, garbled, ambiguous,
+                         frequent, f_garbled, f_ambiguous, f_excluded)
 
 
 def _passes_arg(value: str) -> tuple:
@@ -500,6 +593,13 @@ def print_report(report: Report, files: int, passes) -> None:
         print(f"слова (две подмены): кандидатов {len(report.candidates2)}; не тронуто: "
               f"цель сама искажена {len(report.garbled)}, неоднозначно {len(report.ambiguous)}")
         for wrong, right, count in report.candidates2[:50]:
+            print(f"{count:4d}  {wrong} -> {right}")
+    if "frequent" in passes:
+        print(f"слова (частые искажения): кандидатов {len(report.frequent)}; не тронуто: "
+              f"двойник сам искажён {len(report.frequent_garbled)}, "
+              f"неоднозначно {len(report.frequent_ambiguous)}, "
+              f"в списке исключений {len(report.frequent_excluded)}")
+        for wrong, right, count in report.frequent[:50]:
             print(f"{count:4d}  {wrong} -> {right}")
 
 

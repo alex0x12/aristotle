@@ -538,3 +538,128 @@ def test_report_mentions_the_two_substitution_pass(tmp_path, capsys):
     assert cleanup_ru.main(["--report", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "две подмены" in out and "сказаппое" in out
+
+
+# --- frequent: частые искажения (3–40 раз) с двойником, который в десять раз чаще ---
+
+def freq(text):
+    return cleanup_ru.suggest_frequent(text)
+
+
+def test_frequent_is_a_selectable_pass():
+    assert "frequent" in cleanup_ru.PASSES
+
+
+def test_frequent_finds_a_garble_seen_many_times():
+    text = " ".join(["один"] * 500 + ["одип"] * 30)
+    assert ("одип", "один", 30) in freq(text).candidates
+
+
+def test_frequent_finds_a_two_substitution_garble():
+    text = " ".join(["относительно"] * 800 + ["отпосительпо"] * 12)
+    assert ("отпосительпо", "относительно", 12) in freq(text).candidates
+
+
+def test_frequent_keeps_its_own_thresholds():
+    rare = " ".join(["один"] * 500 + ["одип"] * 2)          # до двух раз — дело words
+    too_common = " ".join(["один"] * 5000 + ["одип"] * 41)   # больше 40 раз — уже не искажение
+    twin_not_10x = " ".join(["один"] * 299 + ["одип"] * 30)  # 299 < 10 * 30
+    short = " ".join(["пин"] * 500 + ["нип"] * 30)            # MIN_LEN = 4
+    for text in (rare, too_common, twin_not_10x, short):
+        assert freq(text).candidates == [], text
+
+
+def test_frequent_never_takes_words_that_belong_to_words_and_words2():
+    # слова до двух раз остаются проходам words и words2: диапазоны не пересекаются
+    for n in (1, 2):
+        text = " ".join(["один"] * 500 + ["одип"] * n)
+        assert freq(text).candidates == []
+
+
+def test_frequent_target_must_not_be_a_garbled_form():
+    # «имеиио» (12) → «имеппо» (150), но «имеппо» само искажение «именно» (2000)
+    text = " ".join(["именно"] * 2000 + ["имеппо"] * 150 + ["имеиио"] * 12)
+    result = freq(text)
+    assert [w for w, _, _ in result.candidates if w == "имеиио"] == []
+    assert "имеиио" in [w for w, _, _ in result.garbled]
+
+
+def test_frequent_prefers_the_dominant_target_over_its_garbled_sibling():
+    text = " ".join(["ннка"] * 300 + ["ππка"] * 150 + ["ппка"] * 12)
+    result = freq(text)
+    assert ("ппка", "ннка", 12) in result.candidates
+    assert result.garbled == [] and result.ambiguous == []
+
+
+def test_frequent_skips_a_word_with_two_qualifying_targets():
+    text = " ".join(["ннка"] * 200 + ["инка"] * 200 + ["ппка"] * 12)
+    result = freq(text)
+    assert result.candidates == []
+    assert [w for w, _, _ in result.ambiguous] == ["ппка"]
+
+
+def test_exclude_keeps_a_real_word_from_being_rewritten(monkeypatch):
+    text = " ".join(["один"] * 500 + ["одип"] * 30)
+    monkeypatch.setattr(cleanup_ru, "EXCLUDE", frozenset({"одип"}))
+    result = freq(text)
+    assert result.candidates == []
+    assert [w for w, _, _ in result.excluded] == ["одип"]
+
+
+def test_exclude_also_covers_the_rare_word_passes(monkeypatch):
+    monkeypatch.setattr(cleanup_ru, "EXCLUDE", frozenset({"познапию", "сказаппое"}))
+    one = " ".join(["познанию"] * 6 + ["познапию"])
+    two = " ".join(["сказанное"] * 6 + ["сказаппое"])
+    assert cleanup_ru.suggest(one) == []
+    assert cleanup_ru.suggest2(two).candidates == []
+
+
+def test_exclude_entries_are_lowercase_words():
+    assert cleanup_ru.EXCLUDE, "список исключений не должен быть пустым"
+    for word in cleanup_ru.EXCLUDE:
+        assert word == word.lower() and len(word) >= cleanup_ru.MIN_LEN, word
+
+
+def test_frequent_fix_preserves_case_like_the_other_passes(tmp_path):
+    path = chapter(tmp_path, "a.md",
+                   "\n".join(["один"] * 200 + ["одип"] * 10 + ["Одип", "ОДИП"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "frequent"]) == 0
+    lines = path.read_text(encoding="utf-8").split("\n")
+    assert lines[-3:-1] == ["Один", "ОДИН"]
+    assert "одип" not in "\n".join(lines).lower()
+
+
+def test_frequent_runs_alone_and_leaves_the_rare_word_passes_alone(tmp_path):
+    path = chapter(tmp_path, "a.md", "\n".join(
+        ["один"] * 200 + ["одип"] * 10 + ["познанию"] * 6 + ["познапию"]) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "frequent"]) == 0
+    text = path.read_text(encoding="utf-8")
+    assert "одип" not in text and "познапию" in text
+
+
+def test_frequent_does_not_touch_frontmatter(tmp_path):
+    head = '---\ntitle: "одип"\n---\n'
+    path = chapter(tmp_path, "a.md", head + "\n".join(["один"] * 200 + ["одип"] * 10) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix", "--passes", "frequent"]) == 0
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith(head)
+    assert "одип" not in text[len(head):]
+
+
+def test_one_run_reaches_the_fixpoint_when_a_frequent_fix_raises_a_count(tmp_path):
+    # G2 (20) нужен двойник не меньше 200, а у T 195; после замены G1 (10) их 205
+    latin_o = "сущнoсть"
+    path = chapter(tmp_path, "a.md", "\n".join(
+        ["сущность"] * 195 + ["сущпость"] * 10 + [latin_o] * 20) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
+    first = path.read_bytes()
+    assert first.decode("utf-8").split() == ["сущность"] * 225
+    assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
+    assert path.read_bytes() == first
+
+
+def test_report_mentions_the_frequent_pass(tmp_path, capsys):
+    chapter(tmp_path, "a.md", "\n".join(["один"] * 200 + ["одип"] * 10) + "\n")
+    assert cleanup_ru.main(["--report", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "частые искажения" in out and "одип" in out
