@@ -407,3 +407,16 @@ def test_report_without_fix_does_not_apply_word_replacements(tmp_path, monkeypat
     assert calls == []
     assert cleanup_ru.main(["--report", str(tmp_path), "--fix"]) == 0
     assert calls != []
+
+
+# --- пороги прохода words не затираются порогом переносов -----------------------
+
+def test_word_rule_keeps_its_own_ratio():
+    # пять правильных против двух искажённых — мало: 5 < RATIO * 2 при RATIO = 3
+    text = " ".join(["познанию"] * 5 + ["познапию"] * 2)
+    assert cleanup_ru.suggest(text) == []
+    assert cleanup_ru.RATIO == 3
+
+
+def test_hyphen_rule_has_its_own_ratio():
+    assert cleanup_ru.HYPHEN_RATIO == 2

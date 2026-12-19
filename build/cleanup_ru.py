@@ -183,7 +183,7 @@ def restore_angle_brackets(text: str) -> tuple[str, int]:
 # --- 3. Переносы слов на конце строки -----------------------------------------
 
 HYPHENS = "-\u00ad"      # дефис и мягкий перенос (U+00AD)
-RATIO = 2                  # «явно чаще»: вдвое и больше
+HYPHEN_RATIO = 2           # «явно чаще»: вдвое и больше (RATIO выше — порог прохода words)
 # «-ка» сюда нарочно не входит: в этом корпусе «ка» в начале строки почти всегда
 # окончание («колокольчи-/ка», «отрыв-/ка»); настоящее «ну-ка» подхватит словарь.
 PARTICLES = {"то", "либо", "нибудь", "таки"}
@@ -242,9 +242,9 @@ def _decide(left: str, right: str, counts: Counter) -> tuple[str, bool]:
     """``(kind, оставить_дефис)`` по частотам корпуса, иначе по правилу."""
     joined = counts[_key(left + right)]
     hyphenated = counts[_key(left + "-" + right)]
-    if joined >= RATIO * hyphenated and (joined or hyphenated):
+    if joined >= HYPHEN_RATIO * hyphenated and (joined or hyphenated):
         return "drop-dict", False
-    if hyphenated >= RATIO * joined and (joined or hyphenated):
+    if hyphenated >= HYPHEN_RATIO * joined and (joined or hyphenated):
         return "keep-dict", True
     seen = "tie" if (joined or hyphenated) else None
     if _keeps_hyphen(left, right):
