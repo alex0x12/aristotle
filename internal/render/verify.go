@@ -17,12 +17,17 @@ import (
 const Threshold = 1.0
 
 // Normalize приводит текст к виду, в котором сравнение не зависит
-// от регистра, пунктуации и переносов.
+// от регистра, пунктуации, переносов и буквы «ё»: в русских текстах её пишут
+// и как «е», так что выдержка с «всё» подтверждается главой со «все» и наоборот.
+// Клиентская нормализация (static/js/normalize.js) делает то же самое.
 func Normalize(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	prevSpace := true
-	for _, r := range strings.ToLower(s) {
+	for _, r := range strings.ToLower(s) { // «Ё» после ToLower — «ё»
+		if r == 'ё' {
+			r = 'е'
+		}
 		switch {
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			b.WriteRune(r)
